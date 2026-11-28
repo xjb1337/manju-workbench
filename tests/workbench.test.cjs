@@ -210,7 +210,7 @@ test('RecentProjects 并发保存串行化、标题更新与路径去重', async
   assert.deepEqual(persisted.entries, reopened.entries)
 })
 
-test('shot.duplicate 克隆镜头内容、清空媒体轨、去除 needsUpdate 并紧邻插入', async context => {
+test('复制镜头按新位置生成模板，保留手改正文待复核，并清空素材轨', async context => {
   const root = await workspace(context)
   const store = await ProjectStore.create(root, '复制镜头作品')
   const episodeId = (await store.edit({ type: 'episode.add', title: '第一集' })).episodes[0].id
@@ -242,6 +242,7 @@ test('shot.duplicate 克隆镜头内容、清空媒体轨、去除 needsUpdate �
   await store.edit({ type: 'shot.omit-media', episodeId, shotId: shot1Id, kind: 'audio', omitted: true })
   await store.importMedia({ scope: 'shot', episodeId, shotId: shot1Id, kind: 'image' }, path.resolve('resources/sample/01.jpg'))
   assert.equal(store.snapshot.episodes[0].shots[0].details.image.needsUpdate, true)
+  await store.edit({ type: 'shot.detail', episodeId, shotId: shot1Id, kind: 'voice', action: { type: 'regenerate' } })
 
   const afterDup = await store.edit({ type: 'shot.duplicate', episodeId, shotId: shot1Id })
   const shots = afterDup.episodes[0].shots
@@ -259,7 +260,12 @@ test('shot.duplicate 克隆镜头内容、清空媒体轨、去除 needsUpdate �
   assert.equal(dup.method, 'flow-only')
   assert.equal(dup.status, '待制作')
   assert.deepEqual(dup.omittedMedia, { audio: true })
-  assert.deepEqual(dup.details, { image: { body: '海港夜景提示词', source: 'manual' } })
+  assert.deepEqual(dup.details.image, { body: '海港夜景提示词', source: 'manual', needsUpdate: true })
+  assert.equal(dup.details.voice.source, 'template')
+  assert.equal(dup.details.voice.needsUpdate, undefined)
+  assert.ok(dup.details.voice.body.includes('镜头一 副本'))
+  assert.ok(dup.details.voice.body.includes('集内 00:05:00 至 00:10:00'))
+  assert.ok(shots[0].details.voice.body.includes('集内 00:00:00 至 00:05:00'))
   assert.deepEqual(dup.media, {
     image: { activeId: null, versions: [] },
     video: { activeId: null, versions: [] },

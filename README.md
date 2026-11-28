@@ -13,6 +13,13 @@ npm run dev
 
 生产构建成功后可直接运行 `npm start`。Windows 安装包和便携包也使用上述独立安装的 FFmpeg 工具。
 
+## 1.6.0 发布说明
+
+- 保存镜头后，点击「预览本镜」即可检查这一镜的字幕、静图运动和混音。背景音乐从该镜在整集中的位置开始播放。
+- 修改台词后，已有独立配音会标记为待复核。试听后可以保留当前版本，也可以导入新配音。
+- 合并分镜规划时保留手写草稿。复制镜头时，模板提示词按副本名称和时间段重新生成，手改提示词保留并提示复核。
+- 导出 SRT 时会检查作品是否被外部修改。发生冲突时保留已有字幕。素材导入成功后，即使无法记住上次使用的目录，也会显示已导入的版本。
+
 ## 1.5.0 发布说明
 
 - 新增每集背景音乐导入、启用与音量/淡入淡出设置，支持短音频循环、长音频裁切、配音压低音乐（ducking）与顺序预览混音试听。
@@ -71,6 +78,7 @@ AI 网关仅允许 HTTP(S) 回环、RFC1918 私有 IPv4 和 IPv6 ULA 地址。�
 - 在镜头编辑器中可为静图设置「关闭」「缓慢推近」「拉远」或「平移」。运动按画幅裁切填满画面，适用于实际使用的静图和静图回退。顺序预览与导出采用同一运动效果。旧镜头默认关闭。
 - 顺序预览和导出按时间线顺序合成。素材内容变化或镜头缓存损坏时会自动重编受影响的镜头。「重新生成预览」清空当前会话的镜头缓存并重新生成当前集预览。按镜头制作方式选用活动视频或参考图，缺少适用画面时使用黑底。「成片检查」核对参与渲染的磁盘素材，列出缺素材、静图回退、缺配音、字幕过密和需更新的活动素材。可点击问题定位到镜头或背景音乐。所用文件缺失、无法读取或字幕无法排进镜头时会阻止导出。无活动画面时使用黑底，缺少配音但有台词时可确认继续。导出确认和选定保存路径后会复查。外部配音从对应镜头起点播放。代码成片和仅导入成片在无独立配音且未标静默时可保留视频原声。超长素材按镜头时长裁切，短视频保持末帧，短配音补静音。台词烧录到该镜头画面，过长台词会在镜头内分段显示。
 - 在单镜「配音与字幕稿」保存稿件后，选择「预览台词差异」，按当前镜头确认需要烧录的内容。自由格式稿件可在预览中编辑，保留配音标注时请只把要显示的文本留在「拟应用台词」。镜头编辑器显示当前烧录台词。分镜工具栏可导出当前集 UTF-8 SRT，和 MP4 使用同一套台词、分页与 30 fps 帧边界，兼容横屏和竖屏。字幕中的格式控制符用对应的全角标点显示。
+- 保存镜头后，在监视器选择「预览本镜」可检查该镜的字幕分页、静图运动和混音。背景音乐按该镜在整集中的位置播放。修改镜头台词后，已有独立配音版本会标记为待复核。在「素材版本」试听后，可保留当前版本或导入新配音。
 - 输出为 30 fps、H.264 + AAC MP4。16:9 为 1280×720，9:16 为 720×1280，旧项目默认 16:9。实际时长取镜头总帧数，修改比例会将已有导出记录标为过期。
 - 「创建虚构示例」包含四镜原始插画与合成音调。「创建竖屏代码示例」包含两段本地代码动画。两者均标有「示例 / 虚构」。
 
@@ -97,10 +105,10 @@ xvfb-run -a -s '-screen 0 1600x1050x24' npm run verify:desktop
 ```sh
 npm run build
 npx electron-builder --win --dir --x64
-npm run pack:win:native -- /path/to/makensis release/win-unpacked release/Manju-Workbench-1.5.0-x64-Setup.exe
+npm run pack:win:native -- /path/to/makensis release/win-unpacked release/Manju-Workbench-1.6.0-x64-Setup.exe
 ```
 
-自定义安装程序默认按用户安装到 `%LOCALAPPDATA%\Programs\Manju Workbench`，支持在安装向导中修改安装位置并选择是否创建桌面快捷方式，目录中包含 `漫剧工作台.exe` 和 `Uninstall.exe`。使用以下命令生成 `release/Manju-Workbench-1.5.0-x64-Portable.exe`。
+自定义安装程序默认按用户安装到 `%LOCALAPPDATA%\Programs\Manju Workbench`，支持在安装向导中修改安装位置并选择是否创建桌面快捷方式，目录中包含 `漫剧工作台.exe` 和 `Uninstall.exe`。使用以下命令生成 `release/Manju-Workbench-1.6.0-x64-Portable.exe`。
 
 ```sh
 npm run build
@@ -109,18 +117,18 @@ npx electron-builder --win portable --x64
 
 ## 更新发布清单
 
-标题栏的「检查更新」按需读取 `xjb1337/manju-workbench` 的正式 GitHub Release。1.5.0 的标签可使用 `1.5.0` 或 `v1.5.0`。随 Release 提供 `Manju-Workbench-1.5.0-win-x64.manifest.json`（UTF-8 JSON），所有更新附件的下载地址必须逐字匹配 `https://github.com/xjb1337/manju-workbench/releases/download/<tag>/<fileName>`。
+标题栏的「检查更新」按需读取 `xjb1337/manju-workbench` 的正式 GitHub Release。1.6.0 的标签可使用 `1.6.0` 或 `v1.6.0`。随 Release 提供 `Manju-Workbench-1.6.0-win-x64.manifest.json`（UTF-8 JSON），所有更新附件的下载地址必须逐字匹配 `https://github.com/xjb1337/manju-workbench/releases/download/<tag>/<fileName>`。
 
 GitHub 限流、HTTP 403 或网络失败时，可用「打开发布页」在系统浏览器打开仓库的官方最新 Release 页。该入口用于手动更新。请按该发布的清单核对 SHA-256 和文件大小。应用内下载和安装资格仍以正式 Release 的来源、大小与哈希校验为准。
 
 官方 Setup 安装版会校验当前程序的规范目录、安装标识与当前用户注册表。安装确认会显示目标目录，Setup 会锁定并再次核验该目录。注册信息缺失、指向其他目录或无法核验时，应从发布页手动更新。便携版与其他打包的 Windows x64 目录可下载便携包并自行替换。已校验的便携包保留在系统临时目录。
 
-- 根对象包含 `schemaVersion`（数字 `1`）、`version`（字符串 `"1.5.0"`）和 `assets`（1–2 项）。
+- 根对象包含 `schemaVersion`（数字 `1`）、`version`（字符串 `"1.6.0"`）和 `assets`（1–2 项）。
 - 每条附件包含 `fileName`、`size`（1 字节至 2 GiB，整数）、`sha256`（64 位十六进制）和 `kind`。每种类型最多一份，名称须与附件逐字匹配。
-- `setup` 使用自定义 NSIS 产物 `Manju-Workbench-1.5.0-x64-Setup.exe`。`portable` 使用 `Manju-Workbench-1.5.0-x64-Portable.exe` 或 `Manju-Workbench-1.5.0-x64-Portable.zip`。
+- `setup` 使用自定义 NSIS 产物 `Manju-Workbench-1.6.0-x64-Setup.exe`。`portable` 使用 `Manju-Workbench-1.6.0-x64-Portable.exe` 或 `Manju-Workbench-1.6.0-x64-Portable.zip`。
 
-打包完成后，将最终附件路径传给本地脚本。清单写入第一个附件所在的目录。传入一份附件也可生成清单。`--sha256` 可另外生成 `Manju-Workbench-1.5.0-win-x64.sha256.txt`。
+打包完成后，将最终附件路径传给本地脚本。清单写入第一个附件所在的目录。传入一份附件也可生成清单。`--sha256` 可另外生成 `Manju-Workbench-1.6.0-win-x64.sha256.txt`。
 
 ```sh
-node scripts/write-update-manifest.cjs --sha256 release/Manju-Workbench-1.5.0-x64-Setup.exe release/Manju-Workbench-1.5.0-x64-Portable.exe
+node scripts/write-update-manifest.cjs --sha256 release/Manju-Workbench-1.6.0-x64-Setup.exe release/Manju-Workbench-1.6.0-x64-Portable.exe
 ```

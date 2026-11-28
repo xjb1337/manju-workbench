@@ -27,6 +27,9 @@ export function noteCreativeChanges(previous: Project, next: Project) {
       const method = shotMethod(next, shot)
       const shotChanged = old.shot.frames !== shot.frames || old.shot.title !== shot.title || oldMethod !== method || old.start !== start
       const referenceChanged = referenceId(old.shot) !== referenceId(shot)
+      if (old.shot.dialogue !== shot.dialogue) {
+        for (const version of shot.media.audio.versions) version.needsUpdate = true
+      }
       for (const kind of detailKindSchema.options) {
         const legacy = legacyDetail(shot, kind)
         const legacyChanged = legacyDetail(old.shot, kind) !== legacy

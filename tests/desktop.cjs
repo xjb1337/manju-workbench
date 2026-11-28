@@ -1044,6 +1044,73 @@ async function verifyLegacyUpgrade(folder) {
   }
 }
 
+async function verifyShotEditsAndExportConflicts(folder, voiceFile) {
+  const { ProjectStore } = require('../dist/main/storage')
+  const store = await ProjectStore.create(folder, '镜头回归作品', true)
+  const episodeId = (await store.edit({ type: 'episode.add', title: '第一集' })).episodes[0].id
+  const shot = (await store.edit({ type: 'shot.add', episodeId, title: '港口' })).episodes[0].shots[0]
+  const file = path.join(store.root, 'project.json')
+  const profile = path.join(folder, '镜头回归 Profile')
+  // Force preference writes to fail while keeping the project writable.
+  await mkdir(path.join(profile, 'workbench-preferences.json'), { recursive: true })
+  const { app, page } = await launch(profile)
+  try {
+    await choose(app, store.root)
+    await button(page.getByRole('banner'), '打开作品').click()
+    await selectStep(page, 'shots')
+    await addAsset(app, page, '配音', voiceFile, page.locator('.inspector'))
+    await page.getByLabel('时长（秒）', { exact: true }).fill('7.501')
+    await page.locator('#shot-dialogue').fill('保留这句手写台词')
+    await button(guide(page), '导入外部规划').click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('规划 JSON').fill(JSON.stringify({
+      schemaVersion: 1, missing: [], episode: { shots: [{ shotId: shot.id, frames: 270 }] },
+    }))
+    await button(dialog, '预览差异').click()
+    await button(dialog, '全部使用导入').click()
+    await button(dialog, '确认合并').click()
+    await dialog.waitFor({ state: 'hidden' })
+    await page.locator('footer').getByText('有未保存修改').waitFor()
+    assert.equal(await page.getByLabel('时长（秒）', { exact: true }).inputValue(), '9')
+    assert.equal(await page.locator('#shot-dialogue').inputValue(), '保留这句手写台词')
+    assert.equal((await documentAt(file)).episodes[0].shots[0].dialogue, '')
+    await button(page, '保存镜头').click()
+    await footerSaved(page)
+    assert.equal((await documentAt(file)).episodes[0].shots[0].dialogue, '保留这句手写台词')
+    await page.getByText('配音待复核', { exact: true }).waitFor()
+    await button(stage(page), '预览本镜').click()
+    const player = page.getByRole('dialog', { name: '本镜预览 · 港口' })
+    await player.locator('video').waitFor()
+    await page.waitForFunction(() => Math.abs(document.querySelector('.episode-player')?.duration - 9) < 0.01)
+    await button(player, '关闭预览').click()
+    assert.equal((await documentAt(file)).episodes[0].exportRecord, undefined)
+    await button(page, '保留此版本 · 配音').click()
+    await page.getByText('配音待复核', { exact: true }).waitFor({ state: 'hidden' })
+
+    await addAsset(app, page, '参考图', path.join(repository, 'resources/sample/01.jpg'), page.locator('.inspector'))
+    const track = (await documentAt(file)).episodes[0].shots[0].media.image
+    assert.equal(track.versions.length, 1)
+    assert.equal(await page.getByLabel('参考图活动版本').inputValue(), track.activeId)
+
+    const srt = path.join(folder, '保留原字幕.srt')
+    await writeFile(srt, '已有字幕')
+    const external = await documentAt(file)
+    external.episodes[0].shots[0].dialogue = '外部修改的台词'
+    await app.evaluate(({ dialog }, { file, srt, external }) => {
+      dialog.showSaveDialog = async () => {
+        await process.getBuiltinModule('node:fs/promises').writeFile(file, JSON.stringify(external))
+        return { canceled: false, filePath: srt }
+      }
+    }, { file, srt, external })
+    await button(stage(page), '导出 SRT').click()
+    await page.getByRole('alert').getByText(/磁盘上的作品已变更/).waitFor()
+    assert.equal(await readFile(srt, 'utf8'), '已有字幕')
+    assert.deepEqual(await documentAt(file), external)
+  } finally {
+    await app.close()
+  }
+}
+
 async function main() {
   await mkdir(screenshots, { recursive: true })
   const verify = path.join(run, 'verification')
@@ -1522,6 +1589,7 @@ async function main() {
     const portrait = await verifyCreative(folder, parent, path.join(folder, '竖屏 Electron Profile'))
     const legacy = await verifyLegacyUpgrade(folder)
     await verifyScriptDraft(folder)
+    await verifyShotEditsAndExportConflicts(folder, inputs.files[0].audio)
     await verifyUpdates(folder, project)
     assert.deepEqual(await documentAt(projectFile), finalManifest)
     await writeFile(path.join(folder, 'acceptance.json'), JSON.stringify({

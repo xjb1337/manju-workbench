@@ -12,6 +12,7 @@ import { checkedFile, fileFingerprint, type ProjectStore } from './storage'
 
 const fps = 30
 const sampleRate = 48_000
+const samplesPerFrame = sampleRate / fps
 const stereoSampleBytes = 4
 const cjkUnit = 100
 const asciiUnit = 55
@@ -312,6 +313,10 @@ function motionFilters(motion: Exclude<ShotMotion, 'off'>, frames: number, width
   ]
 }
 
+function shotAudioFilter(frames: number) {
+  return `aresample=${sampleRate}:first_pts=0,asetpts=N/SR/TB,apad,atrim=end_sample=${frames * samplesPerFrame}`
+}
+
 async function encodeShot(
   store: ProjectStore,
   shot: Shot,
@@ -349,7 +354,7 @@ async function encodeShot(
     `trim=end_frame=${shot.frames}`,
     ...(caption ? [`subtitles=${captionFile}`] : []),
   ].join(',')
-  const audioFilter = `aresample=${sampleRate}:first_pts=0,asetpts=N/SR/TB,apad,atrim=end_sample=${shot.frames * (sampleRate / fps)}`
+  const audioFilter = shotAudioFilter(shot.frames)
   const audioInput = embeddedAudio ? '0:a:0' : '1:a:0'
   // Only independently imported narration controls the gain. Picture sound stays in the dry mix.
   const audioOutput = duckTrack ? [
@@ -396,21 +401,28 @@ export async function exportDestination(requested: string, projectRoot: string, 
   return target
 }
 
-export async function writeEpisodeSrt(destination: string, episode: Episode, spec: FrameSpec) {
+export async function writeEpisodeSrt(destination: string, episode: Episode, spec: FrameSpec, beforePublish: () => Promise<void>) {
   const srt = episodeSrt(episode, spec)
   if (!srt) throw new Error('本集没有可导出的字幕')
   const staging = await mkdtemp(path.join(path.dirname(destination), '.manju-render-'))
   try {
     const file = path.join(staging, 'captions.srt')
     await writeFile(file, srt, { encoding: 'utf8', flush: true })
+    await beforePublish()
     await renameWithRetry(file, destination)
   } finally {
     await rm(staging, { recursive: true, force: true }).catch(() => {})
   }
 }
 
-async function* repeatMusic(file: string, size: number, remaining: number, signal: AbortSignal) {
+async function* repeatMusic(file: string, size: number, remaining: number, start: number, signal: AbortSignal) {
   const blockSize = 64 * 1024
+  const offset = start % size
+  if (offset) {
+    const length = Math.min(remaining, size - offset)
+    yield* createReadStream(file, { start: offset, end: offset + length - 1, highWaterMark: blockSize, signal })
+    remaining -= length
+  }
   if (size < blockSize) {
     // Fill whole repetitions so even a very short soundtrack stays aligned to sample boundaries.
     const loop = await readFile(file, { signal })
@@ -434,21 +446,57 @@ async function readSamples(file: Awaited<ReturnType<typeof open>>, buffer: Buffe
   }
 }
 
+const duckAttack = 1 - Math.exp(-1 / (0.015 * sampleRate))
+const duckRelease = 1 - Math.exp(-1 / (0.25 * sampleRate))
+
+function nextEnvelope(envelope: number, pcm: Buffer, offset: number) {
+  const peak = Math.max(Math.abs(pcm.readInt16LE(offset)), Math.abs(pcm.readInt16LE(offset + 2))) / 32768
+  return envelope + (peak - envelope) * (peak > envelope ? duckAttack : duckRelease)
+}
+
+async function precedingEnvelope(store: ProjectStore, project: Project, preceding: Shot[], workDir: string, signal: AbortSignal) {
+  // After 24 release time constants, earlier narration changes gain by less than one PCM unit.
+  let remaining = 6 * fps
+  const tail = []
+  for (let i = preceding.length - 1; i >= 0 && remaining; i--) {
+    const shot = preceding[i]
+    const frames = Math.min(shot.frames, remaining)
+    tail.push({ shot, frames })
+    remaining -= frames
+  }
+  let envelope = 0
+  for (const { shot, frames } of tail.reverse()) {
+    signal.throwIfAborted()
+    const voice = shotMedia(shot, 'audio', shotMethod(project, shot))
+    if (!voice) {
+      envelope *= Math.exp(-frames / fps / 0.25)
+      continue
+    }
+    const source = await store.assetPath(voice)
+    const output = path.join(workDir, 'preceding-voice.pcm')
+    await runTool('ffmpeg', ['-nostdin', '-v', 'error', '-xerror', '-y', ...mediaInput(source, voice.extension),
+      '-map', '0:a:0', '-af', [shotAudioFilter(shot.frames), 'aformat=channel_layouts=stereo',
+        `atrim=start_sample=${(shot.frames - frames) * samplesPerFrame}`].join(','),
+      '-c:a', 'pcm_s16le', '-f', 's16le', output], { signal })
+    const pcm = await readFile(output, { signal })
+    for (let offset = 0; offset < pcm.length; offset += stereoSampleBytes) envelope = nextEnvelope(envelope, pcm, offset)
+  }
+  return envelope
+}
+
 async function* mixedTracks(
-  workDir: string, musicFile: string, musicSize: number, music: NonNullable<Episode['music']>, samples: number, signal: AbortSignal,
+  workDir: string, musicFile: string, musicSize: number, music: NonNullable<Episode['music']>, samples: number,
+  startSample: number, episodeSamples: number, envelope: number, signal: AbortSignal,
 ) {
   await using dry = await open(path.join(workDir, 'dry.pcm'), 'r')
   await using voice = await open(path.join(workDir, 'voice.pcm'), 'r')
-  const attack = 1 - Math.exp(-1 / (0.015 * sampleRate))
-  const release = 1 - Math.exp(-1 / (0.25 * sampleRate))
   const fadeIn = Math.round(music.fadeIn * sampleRate)
   const fadeOut = Math.round(music.fadeOut * sampleRate)
   const threshold = 0.009
-  let envelope = 0
   let position = 0
   const dryBlock = Buffer.alloc(64 * 1024)
   const voiceBlock = Buffer.alloc(dryBlock.length)
-  for await (const musicBlock of repeatMusic(musicFile, musicSize, samples * stereoSampleBytes, signal)) {
+  for await (const musicBlock of repeatMusic(musicFile, musicSize, samples * stereoSampleBytes, startSample * stereoSampleBytes, signal)) {
     signal.throwIfAborted()
     await Promise.all([
       readSamples(dry, dryBlock, musicBlock.length, position),
@@ -456,11 +504,10 @@ async function* mixedTracks(
     ])
     const mixed = Buffer.alloc(musicBlock.length)
     for (let offset = 0; offset < musicBlock.length; offset += stereoSampleBytes) {
-      const sample = (position + offset) / stereoSampleBytes
-      const peak = Math.max(Math.abs(voiceBlock.readInt16LE(offset)), Math.abs(voiceBlock.readInt16LE(offset + 2))) / 32768
-      envelope += (peak - envelope) * (peak > envelope ? attack : release)
+      const sample = startSample + (position + offset) / stereoSampleBytes
+      envelope = nextEnvelope(envelope, voiceBlock, offset)
       const duck = envelope > threshold ? Math.pow(threshold / envelope, 11 / 12) : 1
-      const fade = Math.min(1, fadeIn ? sample / fadeIn : 1, fadeOut ? (samples - sample) / fadeOut : 1)
+      const fade = Math.min(1, fadeIn ? sample / fadeIn : 1, fadeOut ? (episodeSamples - sample) / fadeOut : 1)
       const gain = music.volume * duck * fade
       const left = dryBlock.readInt16LE(offset) + musicBlock.readInt16LE(offset) * gain
       const right = dryBlock.readInt16LE(offset + 2) + musicBlock.readInt16LE(offset + 2) * gain
@@ -496,21 +543,26 @@ export async function renderEpisode(
   destination: string,
   options: {
     signal: AbortSignal; progress?: (percent: number) => void; beforePublish?: () => Promise<void>
-    publish?: () => void; project?: Project; cacheDir?: string
+    publish?: () => void; project?: Project; cacheDir?: string; previewShotId?: string
   },
 ) {
   const project = options.project ?? store.snapshot
   const spec = frameSpec(project)
   const { width, height } = spec
   if (!episode.shots.length) throw new Error('请先新建镜头')
+  const first = options.previewShotId === undefined ? 0 : episode.shots.findIndex(shot => shot.id === options.previewShotId)
+  if (first < 0) throw new Error('本集中找不到要预览的镜头')
+  const shots = options.previewShotId === undefined ? episode.shots : [episode.shots[first]]
+  const preceding = episode.shots.slice(0, first)
+  const startSample = preceding.reduce((sum, shot) => sum + shot.frames * samplesPerFrame, 0)
   await ffmpegTools.requireReady()
   let workDir: string | undefined
   let publishDir: string | undefined
   try {
     workDir = await mkdtemp(path.join(tmpdir(), 'manju-render-work-'))
     publishDir = await mkdtemp(path.join(path.dirname(destination), '.manju-render-'))
-    const total = totalFrames(episode)
-    const totalSamples = total * (sampleRate / fps)
+    const total = shots.reduce((sum, shot) => sum + shot.frames, 0)
+    const totalSamples = total * samplesPerFrame
     const music = audibleMusic(episode)
     const musicPath = music && await store.assetPath(music.version)
     const musicHash = musicPath && await fileFingerprint(musicPath, options.signal)
@@ -521,22 +573,22 @@ export async function renderEpisode(
       await runTool('ffmpeg', [
         '-nostdin', '-v', 'error', '-xerror', '-abort_on', 'empty_output_stream',
         ...mediaInput(musicPath, music.version.extension), '-map', '0:a:0',
-        '-af', `aresample=${sampleRate}:first_pts=0,asetpts=N/SR/TB,atrim=end_sample=${totalSamples}`,
+        '-af', `aresample=${sampleRate}:first_pts=0,asetpts=N/SR/TB,atrim=end_sample=${startSample + totalSamples}`,
         '-c:a', 'pcm_s16le', '-ac', '2', '-ar', String(sampleRate), '-f', 's16le', normalizedMusic,
       ], { signal: options.signal })
       const { size } = await checkedFile(normalizedMusic)
       if (!size || size % stereoSampleBytes) throw new Error('背景音乐解码失败')
       soundtrack = { file: normalizedMusic, size }
     }
-    const files = episode.shots.map((_, i) => `shot-${i}.mov`)
-    const shotProgress = new Array<number>(episode.shots.length).fill(0)
+    const files = shots.map((_, i) => `shot-${i}.mov`)
+    const shotProgress = new Array<number>(shots.length).fill(0)
     const batchController = new AbortController()
     const batchSignal = AbortSignal.any([options.signal, batchController.signal])
     let lastPercent = -1
     const reportProgress = () => {
       if (!options.progress || batchSignal.aborted) return
       let completedFrames = 0
-      for (let i = 0; i < episode.shots.length; i++) completedFrames += episode.shots[i].frames * shotProgress[i]
+      for (let i = 0; i < shots.length; i++) completedFrames += shots[i].frames * shotProgress[i]
       const percent = Math.min(94, Math.max(0, Math.floor(94 * completedFrames / total)))
       if (percent > lastPercent) {
         lastPercent = percent
@@ -547,10 +599,10 @@ export async function renderEpisode(
     let next = 0
     let firstError: Error | undefined
     const worker = async () => {
-      while (next < episode.shots.length) {
+      while (next < shots.length) {
         if (batchSignal.aborted) return
         const i = next++
-        const shot = episode.shots[i]
+        const shot = shots[i]
         try {
           batchSignal.throwIfAborted()
           const inputs = await resolveShotInputs(store, project, shot, batchSignal)
@@ -585,18 +637,18 @@ export async function renderEpisode(
           options.signal.throwIfAborted()
           if (batchController.signal.aborted) return
           const detail = (error as NodeJS.ErrnoException).code === 'ENOENT' ? '素材文件不存在' : (error as Error).message
-          const wrapped = new Error(`镜头 ${i + 1} · ${detail}`, { cause: error })
+          const wrapped = new Error(`镜头 ${first + i + 1} · ${detail}`, { cause: error })
           firstError ??= wrapped
           batchController.abort(wrapped)
           return
         }
       }
     }
-    const concurrency = Math.min(3, Math.max(1, Math.floor(availableParallelism() / 3)), episode.shots.length)
+    const concurrency = Math.min(3, Math.max(1, Math.floor(availableParallelism() / 3)), shots.length)
     await Promise.all(Array.from({ length: concurrency }, worker))
     options.signal.throwIfAborted()
     if (firstError) throw firstError
-    const manifest = ['ffconcat version 1.0', ...episode.shots.flatMap((shot, i) => [
+    const manifest = ['ffconcat version 1.0', ...shots.flatMap((shot, i) => [
       `file '${files[i]}'`,
       `duration ${seconds(shot.frames)}`,
     ])]
@@ -611,7 +663,9 @@ export async function renderEpisode(
       await runTool('ffmpeg', ['-nostdin', '-v', 'error', '-xerror', ...timelineInput, ...tracks], {
         cwd: workDir, signal: options.signal,
       })
-      musicInput = Readable.from(mixedTracks(workDir, soundtrack.file, soundtrack.size, music, totalSamples, options.signal))
+      const envelope = await precedingEnvelope(store, project, preceding, workDir, options.signal)
+      musicInput = Readable.from(mixedTracks(workDir, soundtrack.file, soundtrack.size, music, totalSamples,
+        startSample, totalFrames(episode) * samplesPerFrame, envelope, options.signal))
     }
     const complete = path.join(publishDir, 'complete.mp4')
     await runTool('ffmpeg', [
