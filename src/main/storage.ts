@@ -7,7 +7,7 @@ import {
   audibleMusic, defaultMusicSettings, emptyTrack, extensions, folderNameSchema, idSchema, importTargetSchema, mutationSchema, projectSchema, projectSchemaVersion,
   versionSchema, type Episode, type MediaKind, type MediaTarget, type Mutation, type Project, type Shot, type Version,
 } from '../shared/model'
-import { frameSpec, shotMethod, type Ratio } from '../shared/creative'
+import { detailKindSchema, frameSpec, shotMethod, type Ratio } from '../shared/creative'
 import { shotPromptBody } from '../shared/prompts'
 import type { PlanPreview } from '../shared/plan'
 import type { OrphanMediaPreview } from '../shared/api'
@@ -163,17 +163,6 @@ function duplicateShotTitle(raw: string) {
   return `${trimmed.trimEnd()}${suffix}`
 }
 
-function cloneShotDetails(source: Shot['details']): Shot['details'] | undefined {
-  if (!source) return undefined
-  const cloned: NonNullable<Shot['details']> = {}
-  for (const [kind, detail] of Object.entries(source) as [keyof NonNullable<Shot['details']>, NonNullable<Shot['details']>[keyof NonNullable<Shot['details']>]][]) {
-    if (!detail) continue
-    const { needsUpdate: _ignored, ...rest } = detail
-    cloned[kind] = { ...rest }
-  }
-  return Object.keys(cloned).length ? cloned : undefined
-}
-
 function mutate(project: Project, change: Mutation) {
   switch (change.type) {
     case 'project.brief':
@@ -250,7 +239,6 @@ function mutate(project: Project, change: Mutation) {
       const index = episode.shots.findIndex(shot => shot.id === change.shotId)
       if (index < 0) throw new Error('镜头不存在')
       const source = episode.shots[index]
-      const details = cloneShotDetails(source.details)
       const duplicate: Shot = {
         id: randomUUID(),
         title: duplicateShotTitle(source.title),
@@ -263,9 +251,17 @@ function mutate(project: Project, change: Mutation) {
         status: '待制作',
         media: { image: emptyTrack(), video: emptyTrack(), audio: emptyTrack() },
         ...(source.omittedMedia && { omittedMedia: { ...source.omittedMedia } }),
-        ...(details && { details }),
+        ...(source.legacyPromptReview && { legacyPromptReview: { ...source.legacyPromptReview } }),
       }
       episode.shots.splice(index + 1, 0, duplicate)
+      for (const kind of detailKindSchema.options) {
+        const detail = source.details?.[kind]
+        if (!detail) continue
+        const details = duplicate.details ??= {}
+        details[kind] = detail.source === 'template'
+          ? { source: 'template', body: shotPromptBody(project, episode, duplicate, kind) }
+          : { ...detail, needsUpdate: true }
+      }
       break
     }
     case 'shot.edit':

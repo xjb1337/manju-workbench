@@ -114,6 +114,62 @@ test('背景音乐真实混音保留画面帧数，配音压低音乐且原声�
   assert.ok(amplitude(muted, 510, 1.50) < 0.001)
 })
 
+test('本镜预览与整集中对应的逐帧画面及配乐相符，沿用跨镜压低、循环和淡化', async context => {
+  const { root, store, episodeId } = await fixture(context, [23, 35, 9])
+  const [first, shot] = store.snapshot.episodes[0].shots
+  await store.importMedia({ scope: 'shot', episodeId, shotId: first.id, kind: 'audio' }, tone(root, 850, 1))
+  await store.importMedia({ scope: 'shot', episodeId, shotId: shot.id, kind: 'image' }, path.resolve('resources/sample/01.jpg'))
+  await store.edit({ type: 'shot.edit', episodeId, shotId: shot.id, fields: { ...shot, motion: 'pan', dialogue: '一\n二\n三\n四\n五' } })
+  await store.importMedia({ scope: 'music', episodeId }, tone(root, 557, 0.371))
+  await store.edit({ type: 'music.edit', episodeId, settings: { enabled: true, volume: 0.8, fadeIn: 1.5, fadeOut: 1.1 } })
+  const episode = store.snapshot.episodes[0]
+  const full = path.join(root, '整集.mp4')
+  const clip = path.join(root, '本镜.mp4')
+  const signal = new AbortController().signal
+  await renderEpisode(store, episode, full, { signal })
+  await renderEpisode(store, episode, clip, { signal, previewShotId: shot.id })
+  assert.equal(Number(streamInfo(clip)[0].nb_frames), shot.frames)
+  const hashes = file => ffmpeg('-i', file, '-map', '0:v:0', '-f', 'framemd5', '-').toString().split('\n')
+    .filter(line => line.startsWith('0,')).map(line => line.split(',').at(-1).trim())
+  assert.deepEqual(hashes(clip), hashes(full).slice(first.frames, first.frames + shot.frames))
+  const samples = file => ffmpeg('-i', file, '-map', '0:a:0', '-ac', '1', '-f', 'f32le', '-')
+  const segment = samples(clip)
+  const timeline = samples(full)
+  // Independent AAC streams have encoder edge effects. Compare the decoded waveform inside each window.
+  for (const at of [0.03, 0.23, 0.71, 1.02]) {
+    const start = Math.round(at * 48000)
+    let energy = 0
+    let error = 0
+    for (let i = start; i < start + 2400; i++) {
+      const expected = timeline.readFloatLE((first.frames * 1600 + i) * 4)
+      energy += expected ** 2
+      error += (segment.readFloatLE(i * 4) - expected) ** 2
+    }
+    assert.ok(energy > 0 && error / energy < 0.01, `本镜第 ${at} 秒混音偏差 ${error / energy}`)
+  }
+  assert.equal(store.snapshot.episodes[0].exportRecord, undefined)
+})
+
+test('合并台词后各个旧配音版本均待复核，保留和导入仅影响选定版本', async context => {
+  const { root, store, episodeId } = await fixture(context, [30])
+  const shotId = store.snapshot.episodes[0].shots[0].id
+  const target = { scope: 'shot', episodeId, shotId, kind: 'audio' }
+  const file = tone(root, 440, 0.5)
+  await store.importMedia(target, file)
+  await store.importMedia(target, file)
+  const preview = await store.previewPlan(episodeId, JSON.stringify({
+    schemaVersion: 1, missing: [], episode: { shots: [{ shotId, dialogue: '新的台词' }] },
+  }))
+  await store.mergePlan(preview.token, [])
+  const reopened = await ProjectStore.open(store.root)
+  const versions = () => reopened.snapshot.episodes[0].shots[0].media.audio.versions
+  assert.deepEqual(versions().map(v => v.needsUpdate), [true, true])
+  await reopened.edit({ type: 'media.keep', target, versionId: versions()[1].id })
+  await reopened.importMedia(target, file)
+  await reopened.edit({ type: 'media.activate', target, versionId: versions()[0].id })
+  assert.deepEqual(versions().map(v => v.needsUpdate), [true, undefined, undefined])
+})
+
 test('背景音乐随作品迁移，纳入素材索引、项目锁和清理凭证', async context => {
   const { root, store, episodeId } = await fixture(context, [])
   const target = { scope: 'music', episodeId }

@@ -137,6 +137,7 @@ h3 { font-size: 14px; }
 .monitor-top, .monitor-bottom { min-height: 37px; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 13px; font-size: 12px; color: #b8bcd0; }
 .monitor-top > div, .monitor-bottom > span { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .monitor-top strong { color: #f4f5f8; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.monitor-top > div:last-child { flex-shrink: 0; }
 .monitor-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #7d89ff; flex: none; }
 .monitor-matte { display: grid; justify-items: center; background: #13141c; }
 .monitor-body { width: min(100%, calc(clamp(170px, 100dvh - 660px, 560px) * 16 / 9)); min-height: 0; container-type: inline-size; background: #08090d; display: grid; place-items: center; position: relative; }

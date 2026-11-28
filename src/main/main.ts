@@ -335,6 +335,7 @@ function wire() {
   })
   handle('episode:export-srt', (win, key, id) => workbench.serial(async () => {
     const store = workbench.getStore(key)
+    await store.assertDiskCurrent()
     const project = store.snapshot
     const episode = findEpisode(project, idSchema.parse(id))
     const label = exportLabel(episode.title)
@@ -344,7 +345,7 @@ function wire() {
     })
     if (selected.canceled || !selected.filePath) return null
     const target = await exportDestination(selected.filePath, store.root, '.srt')
-    await writeEpisodeSrt(target, episode, frameSpec(project))
+    await writeEpisodeSrt(target, episode, frameSpec(project), () => store.assertDiskCurrent())
     return target
   }))
   handle('episode:cancel', () => workbench.cancelRender())
@@ -363,8 +364,9 @@ function wire() {
       workbench.job = null
     }
   }))
-  handle('episode:render', (win, key, id, value, rebuildInput, reviewInput) => workbench.serial(async (): Promise<RenderResult> => {
-    const mode = z.enum(['preview', 'export']).parse(value)
+  handle('episode:render', (win, key, id, value, rebuildInput, reviewInput, shotInput) => workbench.serial(async (): Promise<RenderResult> => {
+    const mode = z.enum(['preview', 'shot-preview', 'export']).parse(value)
+    const previewShotId = mode === 'shot-preview' ? idSchema.parse(shotInput) : undefined
     const rebuild = z.boolean().default(false).parse(rebuildInput)
     const review = z.string().regex(/^[a-f0-9]{64}$/).optional().parse(reviewInput)
     const episodeId = idSchema.parse(id)
@@ -377,7 +379,7 @@ function wire() {
     let previewDir: string | undefined
     try {
       let target: string
-      if (mode === 'preview') {
+      if (mode !== 'export') {
         previewDir = await mkdtemp(path.join(tmpdir(), 'manju-preview-'))
         target = path.join(previewDir, 'preview.mp4')
       } else {
@@ -404,7 +406,7 @@ function wire() {
       if (mode === 'preview' && rebuild) await workbench.dropShotCache()
       const cacheDir = await workbench.ensureShotCache()
       const { musicHash } = await renderEpisode(store, episode, target, {
-        signal, progress, project: projectSnapshot, cacheDir,
+        signal, progress, project: projectSnapshot, cacheDir, previewShotId,
         beforePublish: mode === 'export' ? () => store.assertDiskCurrent() : undefined,
         publish: () => { state.publishing = true },
       })

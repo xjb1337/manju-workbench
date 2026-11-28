@@ -69,7 +69,7 @@ function WorkbenchApp() {
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState<RenderProgress | null>(null)
   const [checking, setChecking] = useState(false)
-  const [player, setPlayer] = useState('')
+  const [player, setPlayer] = useState<{ source: string; title: string } | null>(null)
   const [musicOpen, setMusicOpen] = useState(false)
   const [ffmpegOpen, setFfmpegOpen] = useState(false)
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null)
@@ -398,11 +398,13 @@ function WorkbenchApp() {
     if (!opened || !episode || running.current) return
     setProgress({ mode, percent: 0 })
     try {
-      await run(() => api.render(opened.mediaKey, episode.id, mode, rebuild, review), result => {
+      await run(() => api.render(opened.mediaKey, episode.id, mode, rebuild, review, mode === 'shot-preview' ? shot?.id : undefined), result => {
         if (result.status === 'canceled') setMessage({ text: mode === 'export' ? '已取消导出' : '已取消预览' })
         else if (result.status === 'preflight') setAsk({ kind: 'preflight', report: result.report })
         else if (result.status === 'record-failed') setMessage({ text: `成片已导出 · 导出记录保存失败 · ${result.location}`, error: true })
-        else if (result.mode === 'preview') setPlayer(result.location)
+        else if (result.mode === 'preview') setPlayer({
+          source: result.location, title: mode === 'shot-preview' ? `本镜预览 · ${shot?.title}` : `顺序预览 · ${episode.title}`,
+        })
         else {
           accept(result.project)
           setMessage({ text: `导出完成 · ${result.location}` })
@@ -593,6 +595,7 @@ function WorkbenchApp() {
           }} />
         {tab === 'shots' ? <ShotStage opened={opened} episode={episode} shot={shot} shotIndex={shotIndex} spec={spec}
           method={method} busy={busy} canRender={canRender} playerOpen={Boolean(player)}
+          onPreviewShot={() => void render('shot-preview')}
           onOpenEpisodeScript={() => goToScript('episode')} onMusic={() => { setMessage(null); setMusicOpen(true) }}
           onPreview={() => void render('preview')} onRebuildPreview={() => void render('preview', true)}
           onExport={requestExport} onCheck={() => void checkEpisode()} onExportSrt={exportSrt}
@@ -752,15 +755,15 @@ function WorkbenchApp() {
         remove('移除背景音乐', episode.music!.version.name, { type: 'music.remove', episodeId: episode.id })
       }}
       onPreview={() => { setMusicOpen(false); void render('preview') }} />}
-    {progress && <Modal title={progress.mode === 'preview' ? '生成顺序预览' : '导出 MP4'} onClose={() => void api.cancelRender()}>
+    {progress && <Modal title={{ preview: '生成顺序预览', 'shot-preview': '生成本镜预览', export: '导出 MP4' }[progress.mode]} onClose={() => void api.cancelRender()}>
       <p className="render-spec">{spec.ratio} · {spec.width} × {spec.height} · 30 fps</p>
       <div className="progress-line"><progress max={100} value={progress.percent} /><span>{progress.percent}%</span></div>
-      <div className="dialog-actions"><button onClick={() => void api.cancelRender()}>{progress.mode === 'preview' ? '取消预览' : '取消导出'}</button></div>
+      <div className="dialog-actions"><button onClick={() => void api.cancelRender()}>{progress.mode === 'export' ? '取消导出' : '取消预览'}</button></div>
     </Modal>}
-    {player && <Modal title={`顺序预览 · ${episode?.title ?? ''}`} onClose={() => setPlayer('')}>
-      <PreviewPlayer key={player} source={player} ratio={spec.ratio} onError={() => setMessage({ text: '预览视频无法播放', error: true })} />
+    {player && <Modal title={player.title} onClose={() => setPlayer(null)}>
+      <PreviewPlayer key={player.source} source={player.source} ratio={spec.ratio} onError={() => setMessage({ text: '预览视频无法播放', error: true })} />
       {message?.error && <p className="inline-error" role="alert">{message.text}</p>}
-      <div className="dialog-actions"><button onClick={() => setPlayer('')}>关闭预览</button></div>
+      <div className="dialog-actions"><button onClick={() => setPlayer(null)}>关闭预览</button></div>
     </Modal>}
     {ffmpegOpen && <FfmpegPanel onClose={() => setFfmpegOpen(false)} />}
     {aiSettingsOpen && <AiSettingsDialog config={aiConfig} probe={gatewayProbe} busy={busy}

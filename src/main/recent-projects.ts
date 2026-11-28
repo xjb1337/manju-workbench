@@ -141,7 +141,7 @@ export class RecentProjects {
       if (this.preferences.mediaDirectory && sameDirectory(directory, this.preferences.mediaDirectory)) return
       await atomicJson(this.file, { ...this.preferences, mediaDirectory: directory })
       this.preferences.mediaDirectory = directory
-    })
+    }).catch(() => { /* queueSave logs the failure. The media import has already committed. */ })
   }
 
   async defaultDirectory(kind: 'project' | 'media', fallback?: string) {

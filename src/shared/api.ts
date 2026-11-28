@@ -14,7 +14,7 @@ export type ReplyError = { ok: false; error: string; code?:
 export type Reply<T> = { ok: true; value: T } | ReplyError
 export type RecentProject = { id: string; title: string; directory: string; fictional: boolean }
 export type Tool = GenerationKind | 'planning'
-export type RenderProgress = { mode: 'preview' | 'export'; percent: number }
+export type RenderProgress = { mode: 'preview' | 'shot-preview' | 'export'; percent: number }
 export type PreflightIssue = {
   severity: 'error' | 'warning'
   code: 'no-shots' | 'missing-file' | 'unreadable' | 'missing-visual' | 'black' | 'still'
@@ -80,7 +80,7 @@ export interface Workbench {
   copy(text: string): Promise<Reply<null>>
   openTool(key: string, tool: Tool): Promise<Reply<null>>
   inspectEpisode(key: string, episodeId: string): Promise<Reply<PreflightReport | null>>
-  render(key: string, episodeId: string, mode: RenderProgress['mode'], rebuild?: boolean, review?: string): Promise<Reply<RenderResult>>
+  render(key: string, episodeId: string, mode: RenderProgress['mode'], rebuild?: boolean, review?: string, shotId?: string): Promise<Reply<RenderResult>>
   exportSrt(key: string, episodeId: string): Promise<Reply<string | null>>
   cancelRender(): Promise<Reply<boolean>>
   onProgress(listener: (event: RenderProgress) => void): () => void

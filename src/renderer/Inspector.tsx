@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Copy, FloppyDisk, Trash } from '@phosphor-icons/react'
 import type { OpenProject } from '../shared/api'
 import {
@@ -38,10 +38,27 @@ export function Inspector({
   onRemove: () => void; onDirty: (value: boolean) => void
 }) {
   const [draft, setDraft] = useState(() => fieldsFor(shot, method))
+  const lastSaved = useRef(draft)
   const { title, frames, dialogue, prompt, videoPrompt = '', status, motion = 'off' } = shot
   useEffect(() => {
-    setDraft({ title, seconds: String(Number((frames / 30).toFixed(3))), dialogue, prompt, videoPrompt, status, method, motion })
-  }, [title, frames, dialogue, prompt, videoPrompt, status, method, motion])
+    const previous = lastSaved.current
+    const saved = fieldsFor(shot, method)
+    lastSaved.current = saved
+    setDraft(current => {
+      // A plan can change the saved shot while this inspector has a local draft.
+      function merge<K extends keyof typeof saved>(key: K) {
+        return current[key] === previous[key] ? saved[key] : current[key]
+      }
+      const title = current.title.trim()
+      const frames = Math.round(Number(current.seconds) * 30)
+      return {
+        title: title === previous.title || title === saved.title ? saved.title : current.title,
+        seconds: frames === Math.round(Number(previous.seconds) * 30) || frames === shot.frames ? saved.seconds : current.seconds,
+        dialogue: merge('dialogue'), prompt: merge('prompt'), videoPrompt: merge('videoPrompt'),
+        status: merge('status'), method: merge('method'), motion: merge('motion'),
+      }
+    })
+  }, [shot, method])
   const finished = shotMedia(shot, 'video', method)
   const finishedFrames = finished?.seconds && Math.round(finished.seconds * 30)
   const canUseFinishedDuration = usesFinishedVideo(method) && !!finishedFrames && finishedFrames <= 18_000

@@ -10,7 +10,7 @@ export const sequence = (index: number) => String(index + 1).padStart(2, '0')
 export const mediaUrl = (opened: OpenProject, version: Version) => `manju-media://project/${opened.mediaKey}/${version.id}`
 
 export function Badge({ value }: { value: string }) {
-  const color = { 待制作: 'idle', 待审核: 'review', 已通过: 'approved', 需更新: 'review', 冲突: 'review', 已保存: 'approved',
+  const color = { 待制作: 'idle', 待审核: 'review', 已通过: 'approved', 需更新: 'review', 配音待复核: 'review', 冲突: 'review', 已保存: 'approved',
     来自规划: 'fiction', 未保存: 'idle', '局域网明文 HTTP': 'review' }[value] ?? 'fiction'
   return <span className={`badge ${color}`}>{value}</span>
 }
@@ -32,7 +32,10 @@ export function MediaRow({ track, kind, opened, busy, importId, keepId, onImport
     return () => { element?.pause() }
   }, [active?.id, opened?.mediaKey, kind])
   useEffect(() => {
-    if (busy) setDragActive(false)
+    if (busy) {
+      audio.current?.pause()
+      setDragActive(false)
+    }
   }, [busy])
   const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes('Files')
   return <div className={dragActive ? 'media-version drop-active' : 'media-version'}
@@ -78,7 +81,7 @@ export function MediaRow({ track, kind, opened, busy, importId, keepId, onImport
       <UploadSimple size={15} /> 导入
     </button>
   </div>{active?.needsUpdate && <div className="media-review">
-    <Badge value="需更新" />
+    <Badge value={kind === 'audio' ? '配音待复核' : '需更新'} />
     <button type="button" id={keepId} className="small subtle" aria-label={`保留此版本 · ${kindLabel[kind]}`} disabled={busy}
       onClick={() => onKeep(active.id)}>保留此版本</button>
   </div>}</div>

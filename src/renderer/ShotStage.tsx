@@ -28,6 +28,7 @@ export function ShotStage({
   onOpenEpisodeScript,
   onMusic,
   onPreview,
+  onPreviewShot,
   onRebuildPreview,
   onExport,
   onCheck,
@@ -57,6 +58,7 @@ export function ShotStage({
   onOpenEpisodeScript: () => void
   onMusic: () => void
   onPreview: () => void
+  onPreviewShot: () => void
   onRebuildPreview: () => void
   onExport: () => void
   onCheck: () => void
@@ -115,7 +117,8 @@ export function ShotStage({
       </div>}
     </div>
     {shot ? <section className="monitor" aria-label="镜头画面" data-ratio={spec.ratio}>
-      <div className="monitor-top"><div><span className="monitor-dot" /><strong>镜头 {sequence(shotIndex)} · {shot.title}</strong></div><span>{spec.ratio}</span></div>
+      <div className="monitor-top"><div><span className="monitor-dot" /><strong>镜头 {sequence(shotIndex)} · {shot.title}</strong></div>
+        <div><button className="monitor-btn" disabled={!canRender} onClick={onPreviewShot}><Play size={13} /> 预览本镜</button><span>{spec.ratio}</span></div></div>
       <div className="monitor-matte"
         onDragOver={event => {
           if (busy || !opened || !episode || !Array.from(event.dataTransfer?.types ?? []).includes('Files')) return
